@@ -19,6 +19,9 @@ package test
 import (
 	"bytes"
 	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
@@ -128,5 +131,72 @@ func validateWatermarkedHybridOutput(t *testing.T, out []byte, wantXRefStream bo
 	}
 	if ctx.Read.UsingXRefStreams != wantXRefStream {
 		t.Fatalf("UsingXRefStreams = %v, want %v", ctx.Read.UsingXRefStreams, wantXRefStream)
+	}
+}
+
+func wordStyleEncryptedHybridPDF(t *testing.T, password string) []byte {
+	t.Helper()
+
+	conf := model.NewAESConfiguration(password, password, 128)
+	conf.WriteObjectStream = false
+	conf.WriteXRefStream = false
+	var buf bytes.Buffer
+	if err := api.Encrypt(t.Context(), bytes.NewReader(minimalHybridPDF()), &buf, conf); err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+
+	encrypted := buf.String()
+	trailerAt := strings.LastIndex(encrypted, "trailer")
+	startXRefAt := strings.LastIndex(encrypted, "startxref")
+	trailer := strings.TrimSpace(encrypted[trailerAt+len("trailer") : startXRefAt])
+	prevXRef := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(encrypted[startXRefAt+len("startxref"):]), "%%EOF"))
+	sizeEntry := regexp.MustCompile(`/Size\s+(\d+)`)
+	objNr, err := strconv.Atoi(sizeEntry.FindStringSubmatch(trailer)[1])
+	if err != nil {
+		t.Fatalf("trailer Size: %v", err)
+	}
+	trailerWith := func(entries string) string {
+		d := sizeEntry.ReplaceAllString(trailer, fmt.Sprintf("/Size %d", objNr+6))
+		return strings.TrimSuffix(d, ">>") + entries + ">>"
+	}
+
+	entries := make([]byte, 5*7)
+	xRefStreamOffset := buf.Len()
+	fmt.Fprintf(&buf, "%d 0 obj\n<</Type/XRef/Size %d/W[1 4 2]/Index[%d 5]/Length %d>>\nstream\n", objNr, objNr+6, objNr+1, len(entries))
+	buf.Write(entries)
+	buf.WriteString("\nendstream\nendobj\n")
+
+	classicXRefOffset := buf.Len()
+	fmt.Fprintf(&buf, "xref\n%d 1\n%010d 00000 n \ntrailer\n%s\nstartxref\n%d\n%%%%EOF\n",
+		objNr, xRefStreamOffset, trailerWith("/Prev "+prevXRef), classicXRefOffset)
+
+	emptyXRefOffset := buf.Len()
+	fmt.Fprintf(&buf, "xref\n0 0\ntrailer\n%s\nstartxref\n%d\n%%%%EOF\n",
+		trailerWith(fmt.Sprintf("/Prev %d/XRefStm %d", classicXRefOffset, xRefStreamOffset)), emptyXRefOffset)
+
+	return buf.Bytes()
+}
+
+func TestDecryptWordStyleEncryptedHybridPDF(t *testing.T) {
+	const password = "upw"
+	in := wordStyleEncryptedHybridPDF(t, password)
+
+	conf := model.NewDefaultConfiguration()
+	conf.UserPW = password
+	conf.OwnerPW = password
+	var out bytes.Buffer
+	if err := api.Decrypt(t.Context(), bytes.NewReader(in), &out, conf); err != nil {
+		t.Fatalf("decrypt: %v", err)
+	}
+
+	ctx, err := api.ReadContext(t.Context(), bytes.NewReader(out.Bytes()), model.NewDefaultConfiguration())
+	if err != nil {
+		t.Fatalf("read decrypted output: %v", err)
+	}
+	if ctx.Encrypt != nil {
+		t.Fatal("decrypted output is still encrypted")
+	}
+	if err := api.ValidateContext(t.Context(), ctx); err != nil {
+		t.Fatalf("validate decrypted output: %v", err)
 	}
 }

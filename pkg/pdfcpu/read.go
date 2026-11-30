@@ -3487,6 +3487,10 @@ func validPlaintextMetadata(ctx *model.Context, sd *types.StreamDict) bool {
 }
 
 func decryptStreamContent(ctx *model.Context, sd *types.StreamDict, objNr, genNr int) error {
+	if t := sd.Type(); t != nil && *t == "XRef" {
+		return nil
+	}
+
 	metadata, err := metadataStream(ctx, sd)
 	if err != nil {
 		return err
