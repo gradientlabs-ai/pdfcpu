@@ -202,6 +202,9 @@ func metaDataModifiedAfterInfoDict(c context.Context, xRefTable *model.XRefTable
 
 	modTimestampInfoDict, err := timeOfDateObject(xRefTable, modDate, infoObjNr, model.V10)
 	if err != nil {
+		if xRefTable.ValidationMode == model.ValidationRelaxed {
+			return false, nil
+		}
 		return false, err
 	}
 	if modTimestampInfoDict == nil {

@@ -361,6 +361,31 @@ func TestMetadataAuthorityControlsCachedInfoValues(t *testing.T) {
 	}
 }
 
+func TestMetadataAuthorityWithUnreadableInfoModDate(t *testing.T) {
+	const unreadableModDate = "|\x01.\x80%\x02"
+
+	t.Run("relaxed", func(t *testing.T) {
+		xRefTable, _ := metadataInfoXRefTable(model.ValidationRelaxed, unreadableModDate, "2021-01-01T00:00:00Z")
+		metadataAuthoritative, err := metaDataModifiedAfterInfoDict(t.Context(), xRefTable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if metadataAuthoritative {
+			t.Fatal("metadata must not be authoritative when the Info ModDate is unreadable")
+		}
+		if err := validateInfoAndMetadataByAuthority(xRefTable, metadataAuthoritative); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("strict", func(t *testing.T) {
+		xRefTable, _ := metadataInfoXRefTable(model.ValidationStrict, unreadableModDate, "2021-01-01T00:00:00Z")
+		if _, err := metaDataModifiedAfterInfoDict(t.Context(), xRefTable); err == nil {
+			t.Fatal("expected an invalid date error")
+		}
+	})
+}
+
 type metadataEntryCase struct {
 	name, entry           string
 	value                 types.Object
